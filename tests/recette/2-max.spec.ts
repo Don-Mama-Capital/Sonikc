@@ -119,11 +119,13 @@ test('@reel R3-R4 Max : envois avec désinscription, vente avec collaborateur, a
   const [jules, jade] = [await persona('Jules', { viewport: { width: 375, height: 812 } }), await persona('Jade')];
   const julesMail = address('Jules');
   const jadeMail = address('Jade');
-  const buy = async (who: typeof jules, email: string, track: string, licence: RegExp) => {
+  const buy = async (who: typeof jules, email: string, track: string, licence: string) => {
     await who.page.goto(`/${me.handle}`);
     await who.page.getByTestId('consent-refuse').click();
-    await who.page.getByTestId('store-track').filter({ hasText: track }).getByText('Voir les licences').click();
-    await who.page.getByTestId('licence').filter({ hasText: licence }).getByTestId('buy').click();
+    const card = who.page.getByTestId('store-track').filter({ hasText: track });
+    await card.getByText('Voir les licences').click();
+    // Le nom de la licence est en tête de sa carte (les autres cartes peuvent dire « non exclusive »).
+    await card.getByTestId('licence').filter({ has: who.page.locator('p.font-semibold', { hasText: new RegExp(`^${licence}$`) }) }).getByTestId('buy').click();
     await who.page.getByLabel('Ton email (fichiers et facture)').fill(email);
     await who.page.getByLabel('Ton pays (pour la TVA)').selectOption('FR');
     // Sans la case de renonciation, le paiement est impossible.
@@ -134,8 +136,8 @@ test('@reel R3-R4 Max : envois avec désinscription, vente avec collaborateur, a
     return pay(who.page);
   };
   const [paidA, paidB] = await Promise.all([
-    buy(jules, julesMail, 'ref09', /Premium/),
-    buy(jade, jadeMail, 'ref05', /Exclusi/),
+    buy(jules, julesMail, 'ref09', 'Premium'),
+    buy(jade, jadeMail, 'ref05', 'Exclusive'),
   ]);
   if (!paidA || !paidB) {
     // Environnement réel seulement : on nettoie quand même, puis le parcours est marqué « non vérifiable ».
@@ -157,8 +159,9 @@ test('@reel R3-R4 Max : envois avec désinscription, vente avec collaborateur, a
   // L'exclusive n'est plus en vente.
   const late = await persona('Retardataire');
   await late.page.goto(`/${me.handle}`);
-  await late.page.getByTestId('store-track').filter({ hasText: 'ref05' }).getByText('Voir les licences').click();
-  await expect(late.page.getByTestId('licence').filter({ hasText: /Exclusi/ })).toHaveCount(0);
+  const sold = late.page.getByTestId('store-track').filter({ hasText: 'ref05' });
+  await expect(sold).toContainText('Exclusivité vendue');
+  await expect(sold.getByTestId('buy')).toHaveCount(0);
 
   // Max voit ses deux ventes et rembourse celle de Jules ; Jules reçoit l'avoir.
   await p.goto('/app/ventes');
@@ -172,8 +175,9 @@ test('@reel R3-R4 Max : envois avec désinscription, vente avec collaborateur, a
 
   // R6 (collaborateur) — Sami veut supprimer son compte : sa part de l'exclusive lui est due, il choisit d'y renoncer.
   await deleteAccount(sami.page, { renounce: true });
-  // Max (ventes gardées pour la loi) supprime aussi son compte à la fin : compte rendu anonyme.
-  await deleteAccount(p);
+  // Max (ventes gardées pour la loi) supprime aussi son compte à la fin : sa propre part de l'exclusive lui est due
+  // (pas de compte de reversement) ; on lui dit combien, il doit renoncer explicitement. Compte rendu anonyme.
+  await deleteAccount(p, { renounce: true });
   const again = await persona('Visiteur après suppression');
   expect((await again.page.request.get(`/${me.handle}`)).status()).toBe(404);
 });

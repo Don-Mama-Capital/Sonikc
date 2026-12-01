@@ -1,8 +1,8 @@
 name: Recette
 # Recette utilisateurs (docs/recette.md).
 # - Niveau A (simulation complète) : à chaque PR qui touche à la recette, et à la main.
-# - Niveau B (environnement réel : Supabase dev + vrai Stripe en mode test) : à la main seulement
-#   (onglet Actions → Recette → Run workflow → niveau « reel »). Exige les secrets SUPABASE_DB_URL, SUPABASE_URL,
+# - Niveau B (environnement réel : Supabase dev + vrai Stripe en mode test) : à la main (onglet Actions → Recette →
+#   Run workflow → niveau « reel »), ou en posant l'étiquette « recette-reelle » sur une PR. Exige les secrets SUPABASE_DB_URL, SUPABASE_URL,
 #   SUPABASE_SECRET_KEY et STRIPE_TEST_SECRET_KEY ; sans eux, le niveau B s'arrête avec un avertissement.
 on:
   workflow_dispatch:
@@ -13,21 +13,24 @@ on:
         options: [local, reel]
         default: local
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'tests/recette/**'
       - 'scripts/recette-server.ts'
       - 'playwright.recette.config.ts'
       - '.github/workflows/recette.yml'
 concurrency:
-  group: recette-${{ github.ref }}-${{ inputs.niveau || 'local' }}
+  group: recette-${{ github.ref }}-${{ inputs.niveau || (github.event.action == 'labeled' && github.event.label.name == 'recette-reelle' && 'reel') || 'local' }}
   cancel-in-progress: false
 jobs:
   recette:
+    if: github.event.action != 'labeled' || github.event.label.name == 'recette-reelle'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CHROME_PATH: /usr/bin/google-chrome
-      NIVEAU: ${{ inputs.niveau || 'local' }}
+      # Étiquette « recette-reelle » posée sur la PR : niveau réel ; toute autre étiquette ne relance rien.
+      NIVEAU: ${{ inputs.niveau || (github.event.action == 'labeled' && github.event.label.name == 'recette-reelle' && 'reel') || 'local' }}
       HAS_SECRETS: ${{ secrets.SUPABASE_DB_URL != '' && secrets.SUPABASE_URL != '' && secrets.SUPABASE_SECRET_KEY != '' && secrets.STRIPE_TEST_SECRET_KEY != '' }}
     steps:
       - name: Secrets du niveau réel

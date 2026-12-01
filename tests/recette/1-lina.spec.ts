@@ -49,8 +49,9 @@ test('@reel R1-R2 Lina : inscription sur téléphone, beats analysés, rangement
   await row('ref02 90 Cmaj').getByRole('button', { name: 'Déplacer' }).click();
   await p.getByTestId('move-dialog').getByRole('button', { name: /Été 2026/ }).click();
   await expect(row('ref02 90 Cmaj')).toHaveCount(0);
-  await p.getByLabel('Actions Été 2026').click();
-  await p.getByTestId('delete-folder').click();
+  const ete = p.getByTestId('folder').filter({ hasText: 'Été 2026' });
+  await ete.getByLabel('Actions Été 2026').click();
+  await ete.getByTestId('delete-folder').click();
   await expect(row('ref02 90 Cmaj')).toHaveCount(1);
 
   // Fiche du morceau : titre piégé (R7), tags, nouvelle version ; corbeille puis restauration.
@@ -140,7 +141,8 @@ test('@reel R1-R2 Lina : inscription sur téléphone, beats analysés, rangement
   // Lina voit tout : 3 auditeurs, le nom d'Inès, les notifications (écoute, favori, téléchargement, enregistrement).
   await p.goto(`/app/tracks/${trackId}`);
   await expect(p.getByTestId('stat-listeners')).toHaveText('3', { timeout: 20_000 });
-  await expect(p.getByTestId('recent-listens')).toContainText('Inès');
+  // Inès n'a pas de profil de producteur : elle apparaît comme « Auditeur connecté » (jamais son adresse email).
+  await expect(p.getByTestId('recent-listens')).toContainText('Auditeur connecté');
   await expect(p.getByTestId('recent-listens')).toContainText('Anonyme');
   await expect(p.getByTestId('bell-count')).toBeVisible();
   await p.getByTestId('bell').click();
