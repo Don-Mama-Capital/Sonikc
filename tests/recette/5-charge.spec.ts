@@ -74,6 +74,7 @@ test('@reel R8 Charge : producteurs et auditeurs simultanés, 0 erreur serveur, 
   await mkdir('test-results/recette', { recursive: true });
   await writeFile(`test-results/recette/charge-${reel() ? 'reel' : 'local'}.json`, JSON.stringify(report, null, 2));
   test.info().annotations.push({ type: 'charge', description: JSON.stringify(report.temps_ms) });
+  console.log(`Rapport de charge : ${JSON.stringify(report)}`); // lisible dans le journal GitHub (niveau réel)
 
   expect(report.erreurs_serveur, 'erreurs serveur pendant la charge').toBe(0);
   expect(report.refus, 'requêtes refusées pendant la charge').toEqual([]);
