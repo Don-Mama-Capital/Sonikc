@@ -60,12 +60,18 @@ if (mode === 'local') {
   }
   // Webhooks Stripe : la CLI écoute le compte de test et les renvoie à l'app (avec son propre secret de signature).
   const secret = await new Promise<string>((resolve, reject) => {
-    const p = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--print-secret'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const p = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--print-secret', '--events', 'checkout.session.completed'],
+      { stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '';
     p.stdout!.on('data', (d) => { out += d; });
     p.on('exit', () => { const m = /whsec_\w+/.exec(out); if (m) resolve(m[0]); else reject(new Error('stripe listen --print-secret a échoué')); });
   });
-  const listen = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--forward-to', `${APP_URL}/api/stripe/webhook`],
+  // Événements traités par l'app (commerce.ts, billing.ts) ; la CLI exige la liste.
+  const events = ['checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
+    'checkout.session.async_payment_failed', 'charge.refunded', 'charge.dispute.created', 'charge.dispute.closed',
+    'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
+  const listen = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--events', events.join(','),
+    '--forward-to', `${APP_URL}/api/stripe/webhook`],
     { stdio: 'inherit' });
   children.push(listen);
   Object.assign(env, {
