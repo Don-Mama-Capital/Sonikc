@@ -49,3 +49,19 @@ de l'hébergement le jour où il existera (`RECETTE_URL`).
 | B3 | Achat avec le vrai Stripe en mode test : session Checkout, paiement par carte de test, webhook reçu, livraison | journal (si Stripe affiche une vérification anti-robot, le paiement est marqué « non vérifiable automatiquement », pas réussi) |
 | B4 | Charge réduite (2 producteurs, 15 auditeurs) : 0 erreur serveur, temps relevés | rapport |
 | B5 | Nettoyage : tous les comptes de recette supprimés par le parcours de suppression ; aucun fichier de recette laissé | journal |
+
+## B3 bis — achat de test fait par le propriétaire (01/12)
+
+B3 n'est pas automatisable (page Stripe Checkout : cadres sécurisés, portefeuille Link, contrôle anti-robot). Le
+propriétaire fait donc l'achat lui-même, dans son navigateur, sur l'environnement réel (Supabase dev + vrai Stripe en
+mode test). Lancement : étiquette `achat-test` sur une PR (workflow `.github/workflows/achat-test.yml`).
+
+| # | Critère bloquant | Preuve |
+|---|---|---|
+| T1 | Un seul geste pour lancer ; la boutique de test est ouverte par une adresse https temporaire, donnée en commentaire sur la PR avec l'heure de fermeture | commentaire de la PR |
+| T2 | Rien de réel : Stripe en mode test, emails gardés dans une boîte locale (aucun envoi), adresse d'acheteur fictive en `@sonikc.test` | journal |
+| T3 | Après le paiement, Stripe ramène l'acheteur sur sa page de commande (fichiers et facture) | le propriétaire |
+| T4 | Vérifié automatiquement pour chaque achat payé : commande payée, facture numérotée, renonciation au droit de rétractation enregistrée, livraison faite, email de livraison écrit ; montant reçu en euros et montant payé dans la devise de l'acheteur | commentaire de la PR |
+| T5 | La boutique reste ouverte au moins 15 minutes après le premier achat (téléchargement possible), puis ferme ; 40 minutes au plus en tout | journal |
+| T6 | À la fermeture, même en cas d'erreur : comptes de test supprimés, aucun restant (B5) | journal |
+| T7 | Aucun secret dans les journaux ni les commentaires | journal |

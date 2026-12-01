@@ -18,7 +18,10 @@ import { startFakeStripe } from './fake-stripe';
  */
 const mode = process.env.RECETTE_ENV === 'reel' ? 'reel' : 'local';
 const PORT = 3200;
-const APP_URL = `http://localhost:${PORT}`;
+const LOCAL_URL = `http://localhost:${PORT}`;
+// Adresse publique temporaire (achat de test fait par le propriétaire, docs/recette.md B3 bis) : les liens de l'app
+// (retour de Stripe, emails) la visent ; les robots et les webhooks passent toujours par l'adresse locale.
+const APP_URL = process.env.RECETTE_PUBLIC_URL || LOCAL_URL;
 const root = path.resolve('.data/recette');
 await rm(root, { recursive: true, force: true });
 await mkdir(path.join(root, 'mail'), { recursive: true });
@@ -43,7 +46,7 @@ if (mode === 'local') {
   await migrate(pg.url, () => {});
   const stripe = await startFakeStripe({
     port: 54530, webhookSecret: 'whsec_recette_fake',
-    webhook: async (payload, signature) => (await fetch(`${APP_URL}/api/stripe/webhook`, {
+    webhook: async (payload, signature) => (await fetch(`${LOCAL_URL}/api/stripe/webhook`, {
       method: 'POST', body: payload, headers: { 'content-type': 'application/json', 'stripe-signature': signature } })).status,
   });
   Object.assign(env, {
@@ -72,7 +75,7 @@ if (mode === 'local') {
     'checkout.session.async_payment_failed', 'charge.refunded', 'charge.dispute.created', 'charge.dispute.closed',
     'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
   const listen = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--events', events.join(','),
-    '--forward-to', `${APP_URL}/api/stripe/webhook`],
+    '--forward-to', `${LOCAL_URL}/api/stripe/webhook`],
     { stdio: 'inherit' });
   children.push(listen);
   Object.assign(env, {
@@ -86,7 +89,7 @@ if (mode === 'local') {
 }
 
 // Fichier lu par les tests (boîte mail, base) : jamais de secret dedans, seulement le mode et les chemins.
-await (await import('node:fs/promises')).writeFile(path.join(root, 'env.json'), JSON.stringify({ mode, appUrl: APP_URL, mailDir: env.MAIL_DIR }));
+await (await import('node:fs/promises')).writeFile(path.join(root, 'env.json'), JSON.stringify({ mode, appUrl: LOCAL_URL, publicUrl: APP_URL, mailDir: env.MAIL_DIR }));
 
 // Variables vides (ex. secrets du niveau réel absents en simulation) retirées : l'app les refuserait.
 const childEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')), ...env } as NodeJS.ProcessEnv;
