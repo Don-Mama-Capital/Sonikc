@@ -84,6 +84,18 @@ jobs:
           SUPABASE_URL: ${{ env.NIVEAU == 'reel' && secrets.SUPABASE_URL || '' }}
           SUPABASE_SECRET_KEY: ${{ env.NIVEAU == 'reel' && secrets.SUPABASE_SECRET_KEY || '' }}
           STRIPE_SECRET_KEY: ${{ env.NIVEAU == 'reel' && secrets.STRIPE_TEST_SECRET_KEY || '' }}
+      - name: Nettoyage des comptes de recette (niveau réel)
+        if: always() && steps.check.outputs.skip != '1' && env.NIVEAU == 'reel'
+        run: npx tsx scripts/recette-cleanup.ts
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          APP_SECRET: recette-secret-recette-secret-recette-secret
+          APP_URL: http://localhost:3200
+          STORAGE_DRIVER: supabase
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          MAIL_DIR: .data/recette/mail
       - name: Nettoyage vérifié (niveau réel, critère B5)
         if: always() && steps.check.outputs.skip != '1' && env.NIVEAU == 'reel'
         run: npx tsx scripts/recette-leftovers.ts

@@ -57,16 +57,25 @@ export const test = base.extend<{ watch: Watch; persona: (name: string, opts?: B
     for (const i of w.issues) await appendFile(path.join(OUT, 'anomalies.jsonl'), JSON.stringify(i) + '\n');
     expect(w.issues, `Anomalies pendant « ${info.title} » (console, JavaScript, 5xx)`).toEqual([]);
   },
-  persona: async ({ browser, watch }, use) => {
-    const opened: BrowserContext[] = [];
+  persona: async ({ browser, watch }, use, info) => {
+    const opened: Persona[] = [];
     await use(async (name, opts) => {
       const ctx = await (browser as Browser).newContext(opts);
-      opened.push(ctx);
       ctx.on('page', (p) => watch.page(p, name));
       const page = await ctx.newPage();
+      opened.push({ name, ctx, page });
       return { name, ctx, page };
     });
-    for (const c of opened) await c.close().catch(() => {});
+    // En cas d'échec, l'état de chaque personnage est écrit dans le journal (utile quand les captures ne sont pas
+    // accessibles, par exemple sur la machine GitHub).
+    if (info.status !== info.expectedStatus) {
+      for (const o of opened) {
+        const text = await o.page.evaluate(() => document.body?.innerText ?? '').catch(() => '(page fermée)');
+        console.log(`\n--- ${o.name} — ${o.page.url()}\n${text.replace(/\s+\n/g, '\n').slice(0, 1500)}`);
+      }
+      for (const i of watch.issues) console.log(`--- anomalie ${i.who} ${i.kind} : ${i.text}`);
+    }
+    for (const o of opened) await o.ctx.close().catch(() => {});
   },
 });
 export { expect };

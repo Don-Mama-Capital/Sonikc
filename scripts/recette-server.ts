@@ -87,7 +87,8 @@ if (mode === 'local') {
 // Fichier lu par les tests (boîte mail, base) : jamais de secret dedans, seulement le mode et les chemins.
 await (await import('node:fs/promises')).writeFile(path.join(root, 'env.json'), JSON.stringify({ mode, appUrl: APP_URL, mailDir: env.MAIL_DIR }));
 
-const childEnv = { ...process.env, ...env };
+// Variables vides (ex. secrets du niveau réel absents en simulation) retirées : l'app les refuserait.
+const childEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')), ...env } as NodeJS.ProcessEnv;
 children.push(spawn('npx', ['next', 'start', '-p', String(PORT)], { stdio: 'inherit', env: childEnv }));
 children.push(spawn('npx', ['tsx', 'worker/index.ts'], { stdio: 'inherit', env: childEnv }));
 

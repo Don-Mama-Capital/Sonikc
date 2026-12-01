@@ -67,3 +67,20 @@ test('conformité : aucun traceur avant accord, bandeau équilibré, pages léga
   expect((await page.request.get('/api/library')).status()).toBe(401);
   expect((await visitor.goto(new URL(link.url).pathname))?.status()).toBe(404);
 });
+
+test('bandeau cookies : rien ne reste caché dessous (on peut atteindre le bas de chaque page sans répondre)', async ({ browser }) => {
+  for (const size of [{ width: 1280, height: 720 }, { width: 375, height: 667 }]) {
+    const ctx = await browser.newContext({ viewport: size });
+    const page = await ctx.newPage();
+    await page.goto('/cgv');
+    await expect(page.getByTestId('consent')).toBeVisible();
+    // Le dernier lien du pied de page, tout en bas, peut être amené au-dessus du bandeau et cliqué.
+    const last = page.getByTestId('footer').getByRole('link').last();
+    await last.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const box = (await last.boundingBox())!;
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('a')?.textContent ?? null, [box.x + box.width / 2, box.y + box.height / 2]);
+    expect(hit, `taille ${size.width}×${size.height}`).toBe(await last.textContent());
+    await ctx.close();
+  }
+});

@@ -15,7 +15,7 @@ type Sample = { kind: string; ms: number; status: number };
 const pct = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0; };
 
 test('@reel R8 Charge : producteurs et auditeurs simultanés, 0 erreur serveur, écoutes exactes', async ({ persona, baseURL }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(reel() ? 900_000 : 420_000);
   // Les producteurs s'inscrivent et envoient leur beat en même temps.
   const producers = await Promise.all(Array.from({ length: PRODUCERS }, async (_, i) => {
     const who = await persona(`Producteur ${i + 1}`);

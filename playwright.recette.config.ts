@@ -8,7 +8,8 @@ const baseURL = process.env.RECETTE_URL ?? 'http://localhost:3200';
 
 export default defineConfig({
   testDir: 'tests/recette',
-  timeout: 240_000,
+  // L'environnement réel est plus lent (base et stockage distants, vrai Stripe) : plus de temps par parcours.
+  timeout: reel ? 600_000 : 240_000,
   expect: { timeout: 30_000 },
   fullyParallel: false,
   workers: Number(process.env.RECETTE_WORKERS ?? 4),
