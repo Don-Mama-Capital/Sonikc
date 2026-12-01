@@ -12,38 +12,56 @@ async function pay(page: Page, cardCountry = 'FR') {
     return true;
   }
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
-  const card = page.locator('#cardNumber');
-  if (!(await card.isVisible({ timeout: 20_000 }).catch(() => false))) {
-    // Nouvelle page Stripe : les moyens de paiement sont en accordéon ; on ouvre « Carte ».
-    await page.locator('[data-testid="card-accordion-item-button"], [data-testid="card-accordion-item"] button, button:has-text("Carte"), label:has-text("Carte")')
-      .first().click({ timeout: 15_000 }).catch(() => {});
+  // La page Stripe Checkout place ses champs dans des iframes (Payment Element) : on cherche dans chaque cadre.
+  const inFrames = async (selector: string) => {
+    for (let i = 0; i < 40; i++) {
+      for (const f of page.frames()) {
+        const loc = f.locator(selector).first();
+        if (await loc.isVisible().catch(() => false)) return loc;
+      }
+      await page.waitForTimeout(500);
+    }
+    return null;
+  };
+  const describe = async () => {
+    const frames = [];
+    for (const f of page.frames()) {
+      frames.push(await f.evaluate(() => ({
+        url: location.href.slice(0, 70),
+        inputs: [...document.querySelectorAll('input, select')].map((e) => `${(e as HTMLInputElement).name || e.id}:${(e as HTMLInputElement).autocomplete ?? ''}`).slice(0, 20),
+        buttons: [...document.querySelectorAll('button, [role=button], [role=tab]')].map((e) => (e.textContent ?? '').trim().slice(0, 25)).filter(Boolean).slice(0, 20),
+      })).catch(() => null));
+    }
+    console.log('Page Stripe Checkout :', JSON.stringify(frames.filter(Boolean)));
+  };
+  let number = await inFrames('input[name="number"], input[autocomplete="cc-number"], #cardNumber');
+  if (!number) {
+    const tab = await inFrames('[role=tab]:has-text("Carte"), button:has-text("Carte"), [data-testid="card-accordion-item-button"]');
+    await tab?.click().catch(() => {});
+    number = await inFrames('input[name="number"], input[autocomplete="cc-number"], #cardNumber');
   }
-  if (!(await card.isVisible({ timeout: 20_000 }).catch(() => false))) {
-    // Formulaire introuvable : on décrit la page (champs et boutons) dans le journal pour adapter la recette.
-    const shape = await page.evaluate(() => ({
-      inputs: [...document.querySelectorAll('input, select')].map((e) => `${e.tagName.toLowerCase()}#${e.id}[name=${(e as HTMLInputElement).name}]`).slice(0, 40),
-      buttons: [...document.querySelectorAll('button, [role=button]')].map((e) => `${(e as HTMLElement).dataset.testid ?? ''}:${(e.textContent ?? '').trim().slice(0, 30)}`).slice(0, 40),
-      iframes: [...document.querySelectorAll('iframe')].map((f) => (f as HTMLIFrameElement).src.slice(0, 80)),
-    }));
-    console.log('Page Stripe Checkout :', JSON.stringify(shape));
-    test.info().annotations.push({ type: 'non vérifiable', description: 'Formulaire de carte Stripe introuvable (structure de la page décrite dans le journal).' });
+  if (!number) {
+    await describe();
+    test.info().annotations.push({ type: 'non vérifiable', description: 'Formulaire de carte Stripe introuvable (structure décrite dans le journal).' });
     return false;
   }
-  const email = page.locator('#email');
-  if (await email.isVisible().catch(() => false) && !(await email.inputValue())) await email.fill('jules.recette@sonikc.test');
-  await card.fill('4242 4242 4242 4242');
-  await page.locator('#cardExpiry').fill('12 / 34');
-  await page.locator('#cardCvc').fill('123');
-  const name = page.locator('#billingName');
-  if (await name.isVisible().catch(() => false)) await name.fill('Jules Recette');
-  const country = page.locator('#billingCountry');
-  if (await country.isVisible().catch(() => false)) await country.selectOption('FR').catch(() => {});
-  const zip = page.locator('#billingPostalCode');
-  if (await zip.isVisible().catch(() => false)) await zip.fill('75011');
-  await page.locator('[data-testid="hosted-payment-submit-button"]').click();
+  const fill = async (selector: string, value: string) => { const l = await inFrames(selector); if (l) await l.fill(value); };
+  const email = await inFrames('input[name="email"], #email');
+  if (email && !(await email.inputValue())) await email.fill('jules.recette@sonikc.test');
+  await number.fill('4242 4242 4242 4242');
+  await fill('input[name="expiry"], input[autocomplete="cc-exp"], #cardExpiry', '12 / 34');
+  await fill('input[name="cvc"], input[autocomplete="cc-csc"], #cardCvc', '123');
+  const holder = await inFrames('input[name="billingName"], input[autocomplete="cc-name"], #billingName');
+  if (holder) await holder.fill('Jules Recette');
+  const zip = await inFrames('input[name="postalCode"], input[autocomplete="postal-code"], #billingPostalCode');
+  if (zip) await zip.fill('75011');
+  const submit = await inFrames('[data-testid="hosted-payment-submit-button"], button[type="submit"]:has-text("Payer"), button:has-text("Payer")');
+  if (!submit) { await describe(); test.info().annotations.push({ type: 'non vérifiable', description: 'Bouton de paiement Stripe introuvable.' }); return false; }
+  await submit.click();
   const done = await Promise.race([
     page.waitForURL(/\/commande\//, { timeout: 90_000 }).then(() => true),
-    page.locator('iframe[src*="hcaptcha"]').first().waitFor({ timeout: 90_000 }).then(() => false),
+    // Défi anti-robot visible (le cadre « invisible » de Stripe, toujours présent, ne compte pas).
+    page.locator('iframe[src*="hcaptcha"]:not([src*="invisible"])').first().waitFor({ timeout: 90_000 }).then(() => false),
   ]);
   if (!done) test.info().annotations.push({ type: 'non vérifiable', description: 'Stripe a demandé une vérification anti-robot : paiement réel non vérifiable automatiquement.' });
   return done;
@@ -161,9 +179,13 @@ test('@reel R3-R4 Max : envois avec désinscription, vente avec collaborateur, a
     buy(jade, jadeMail, 'ref05', 'Exclusive'),
   ]);
   if (!paidA || !paidB) {
-    // Environnement réel seulement : on nettoie quand même, puis le parcours est marqué « non vérifiable ».
+    // Environnement réel seulement : Sami supprime son compte ; celui de Max est protégé tant que les paiements
+    // Stripe commencés sont ouverts (règle voulue) : on le vérifie, et le nettoyage du workflow s'en charge ensuite.
     await deleteAccount(sami.page);
-    await deleteAccount(p);
+    await p.goto('/compte');
+    await p.getByTestId('delete-confirm').fill(me.handle);
+    await p.getByTestId('delete-go').click();
+    await expect(p.getByRole('alert').filter({ hasText: 'vente est en cours' })).toBeVisible();
     test.skip(true, 'Paiement réel non vérifiable automatiquement (vérification anti-robot de Stripe).');
   }
 
