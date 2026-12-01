@@ -59,7 +59,8 @@ if (mode === 'local') {
     if (!process.env[k]) throw new Error(`Recette réelle : variable ${k} manquante`);
   }
   // Webhooks Stripe : la CLI écoute le compte de test et les renvoie à l'app (avec son propre secret de signature).
-  const secret = await new Promise<string>((resolve, reject) => {
+  // Secret fourni (et masqué) par le workflow, sinon demandé à la CLI.
+  const secret = process.env.STRIPE_LISTEN_SECRET ?? await new Promise<string>((resolve, reject) => {
     const p = spawn('stripe', ['listen', '--api-key', process.env.STRIPE_SECRET_KEY!, '--print-secret', '--events', 'checkout.session.completed'],
       { stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '';

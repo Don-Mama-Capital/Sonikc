@@ -75,6 +75,16 @@ jobs:
           APP_SECRET: ci-only-secret-not-used-anywhere-else-000000
           DATABASE_URL: postgres://unused@127.0.0.1:1/unused
           ALLOW_LOCAL_DRIVERS: '1'
+      # Secret de signature des webhooks relayés par la CLI Stripe : obtenu ici et masqué dans tous les journaux
+      # (la CLI l'affiche sinon en clair au démarrage).
+      - name: Secret des webhooks Stripe (masqué)
+        if: steps.check.outputs.skip != '1' && env.NIVEAU == 'reel'
+        run: |
+          s=$(stripe listen --api-key "$STRIPE_SECRET_KEY" --print-secret --events checkout.session.completed)
+          echo "::add-mask::$s"
+          echo "STRIPE_LISTEN_SECRET=$s" >> "$GITHUB_ENV"
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
       - name: Recette
         if: steps.check.outputs.skip != '1'
         run: npx playwright test -c playwright.recette.config.ts
