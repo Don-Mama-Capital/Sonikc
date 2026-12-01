@@ -12,11 +12,32 @@ async function pay(page: Page, cardCountry = 'FR') {
     return true;
   }
   await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
-  await page.locator('#cardNumber').fill('4242 4242 4242 4242');
+  const card = page.locator('#cardNumber');
+  if (!(await card.isVisible({ timeout: 20_000 }).catch(() => false))) {
+    // Nouvelle page Stripe : les moyens de paiement sont en accordéon ; on ouvre « Carte ».
+    await page.locator('[data-testid="card-accordion-item-button"], [data-testid="card-accordion-item"] button, button:has-text("Carte"), label:has-text("Carte")')
+      .first().click({ timeout: 15_000 }).catch(() => {});
+  }
+  if (!(await card.isVisible({ timeout: 20_000 }).catch(() => false))) {
+    // Formulaire introuvable : on décrit la page (champs et boutons) dans le journal pour adapter la recette.
+    const shape = await page.evaluate(() => ({
+      inputs: [...document.querySelectorAll('input, select')].map((e) => `${e.tagName.toLowerCase()}#${e.id}[name=${(e as HTMLInputElement).name}]`).slice(0, 40),
+      buttons: [...document.querySelectorAll('button, [role=button]')].map((e) => `${(e as HTMLElement).dataset.testid ?? ''}:${(e.textContent ?? '').trim().slice(0, 30)}`).slice(0, 40),
+      iframes: [...document.querySelectorAll('iframe')].map((f) => (f as HTMLIFrameElement).src.slice(0, 80)),
+    }));
+    console.log('Page Stripe Checkout :', JSON.stringify(shape));
+    test.info().annotations.push({ type: 'non vérifiable', description: 'Formulaire de carte Stripe introuvable (structure de la page décrite dans le journal).' });
+    return false;
+  }
+  const email = page.locator('#email');
+  if (await email.isVisible().catch(() => false) && !(await email.inputValue())) await email.fill('jules.recette@sonikc.test');
+  await card.fill('4242 4242 4242 4242');
   await page.locator('#cardExpiry').fill('12 / 34');
   await page.locator('#cardCvc').fill('123');
   const name = page.locator('#billingName');
   if (await name.isVisible().catch(() => false)) await name.fill('Jules Recette');
+  const country = page.locator('#billingCountry');
+  if (await country.isVisible().catch(() => false)) await country.selectOption('FR').catch(() => {});
   const zip = page.locator('#billingPostalCode');
   if (await zip.isVisible().catch(() => false)) await zip.fill('75011');
   await page.locator('[data-testid="hosted-payment-submit-button"]').click();

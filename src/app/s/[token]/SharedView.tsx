@@ -13,6 +13,10 @@ export function SharedView({ token, view }: { token: string; view: View }) {
   const player = usePlayer();
   const [fav, setFav] = useState<{ loggedIn: boolean; ids: string[]; loaded: boolean }>({ loggedIn: false, ids: [], loaded: false });
   const [saved, setSaved] = useState(false);
+  // Enregistrement confirmé par le serveur avant d'afficher « ✓ » (sinon un clic rapide sur « Mes reçus »
+  // pouvait couper la requête : le partage semblait enregistré mais ne l'était pas).
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
     if (view.isOwner) return;
     fetch(`/api/s/${token}/view`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pv: PAGE_VISITOR }) }).then((r) => (r.ok ? r.json() : null))
@@ -20,8 +24,19 @@ export function SharedView({ token, view }: { token: string; view: View }) {
   }, [token, view.isOwner]);
   const toggleFav = async (trackId: string) => {
     const on = !fav.ids.includes(trackId);
-    setFav((f) => ({ ...f, ids: on ? [...f.ids, trackId] : f.ids.filter((x) => x !== trackId) }));
-    await fetch(`/api/s/${token}/favorite`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trackId, on, pv: PAGE_VISITOR }) }).catch(() => {});
+    const apply = (v: boolean) => setFav((f) => ({ ...f, ids: v ? [...f.ids.filter((x) => x !== trackId), trackId] : f.ids.filter((x) => x !== trackId) }));
+    apply(on);
+    const r = await fetch(`/api/s/${token}/favorite`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trackId, on, pv: PAGE_VISITOR }) }).catch(() => null);
+    if (!r?.ok) apply(!on); // refusé ou coupé : le cœur revient à son état réel
+  };
+  const toggleSave = async () => {
+    const on = !saved;
+    setSaving(true); setSaveError(null);
+    // keepalive : la requête aboutit même si l'auditeur quitte la page aussitôt (clic sur « Mes reçus »).
+    const r = await fetch(`/api/s/${token}/save`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => null);
+    setSaving(false);
+    if (r?.ok) { setSaved(on); return; }
+    setSaveError((await r?.json().catch(() => null))?.error ?? 'Impossible d’enregistrer pour l’instant. Réessaie.');
   };
   const visible = view.tracks.filter((t) => view.isOwner || !t.hiddenForListeners);
   const queue: QueueItem[] = visible.map((t) => ({
@@ -42,17 +57,15 @@ export function SharedView({ token, view }: { token: string; view: View }) {
       <div className="flex flex-wrap gap-2">
         {queue.length > 1 && <button className="btn-primary" onClick={() => player.playList(queue)}>▶ Tout écouter</button>}
         {!view.isOwner && fav.loaded && (fav.loggedIn ? (
-          <button className="btn-ghost" data-testid="save" aria-pressed={saved} onClick={async () => {
-            const on = !saved; setSaved(on);
-            await fetch(`/api/s/${token}/save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) }).catch(() => {});
-          }}>
-            {saved ? '✓ Enregistré dans mes reçus' : 'Enregistrer dans mes reçus'}
+          <button className="btn-ghost" data-testid="save" aria-pressed={saved} disabled={saving} onClick={toggleSave}>
+            {saving ? 'Enregistrement…' : saved ? '✓ Enregistré dans mes reçus' : 'Enregistrer dans mes reçus'}
           </button>
         ) : (
           <a className="btn-ghost" href={`/login?next=${encodeURIComponent(`/s/${token}`)}`}>Se connecter pour enregistrer</a>
         ))}
         {!view.isOwner && fav.loggedIn && <a className="self-center text-sm text-mute underline hover:text-text" href="/recus">Mes reçus</a>}
       </div>
+      {saveError && <p role="alert" className="text-sm text-bad" data-testid="save-error">{saveError}</p>}
       <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel" data-testid="shared-tracks">
         {visible.map((t, i) => {
           const isCurrent = player.current?.id === t.id;

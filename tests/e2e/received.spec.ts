@@ -48,3 +48,30 @@ test('Reçus : un auditeur sans profil enregistre un partage, le réécoute depu
   await expect(ar.getByTestId('received-item')).toHaveAttribute('data-available', 'false');
   await expect(ar.getByTestId('received-item')).toContainText('n’est plus disponible');
 });
+
+test('Reçus : enregistrer puis partir aussitôt vers « Mes reçus » (serveur lent) ne perd pas l’enregistrement', async ({ page, browser }) => {
+  await signUp(page);
+  await page.getByTestId('file-input').setInputFiles(fixture('ref02_90_Cmaj.mp3'));
+  await expect(page.getByTestId('track-row').filter({ hasText: 'BPM' })).toHaveCount(1, { timeout: 60_000 });
+  const lib = await (await page.request.get('/api/library')).json();
+  await page.request.patch(`/api/share/track/${lib.tracks[0].id}`, { data: { visibility: 'public' } });
+  const link = await (await page.request.post(`/api/share/track/${lib.tracks[0].id}/links`, { data: { label: 'Lent' } })).json();
+
+  const ctx = await browser.newContext();
+  const ar = await ctx.newPage();
+  await ar.goto(link.url);
+  await ar.getByRole('link', { name: 'Se connecter pour enregistrer' }).click();
+  const email = `lent_${randomUUID().slice(0, 8)}@test.local`;
+  await ar.getByLabel('Email').fill(email);
+  await ar.getByRole('button', { name: 'Recevoir un code' }).click();
+  await ar.getByLabel('Code à 6 chiffres').fill(await readCode(email));
+  await ar.getByRole('button', { name: 'Se connecter' }).click();
+  await expect(ar.getByTestId('save')).toBeVisible();
+  // Réseau lent : la réponse de l'enregistrement arrive 2 s plus tard ; l'auditeur clique aussitôt sur « Mes reçus ».
+  await ctx.route('**/api/s/*/save', async (route) => { await new Promise((r) => setTimeout(r, 2000)); await route.continue(); });
+  await ar.getByTestId('save').click();
+  await expect(ar.getByTestId('save')).toHaveText('Enregistrement…');
+  await ar.getByRole('link', { name: 'Mes reçus' }).click();
+  await expect.poll(async () => { await ar.reload(); return ar.getByTestId('received-item').count(); }, { timeout: 20_000 }).toBe(1);
+  await ctx.close();
+});
