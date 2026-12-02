@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import { Invalid, NotFound } from './library';
 import { fail } from './http';
+import { logError } from './log';
 
 /** Traduit les erreurs métier en réponses HTTP lisibles ; laisse remonter le reste (500). */
 export function handleError(e: unknown) {
@@ -10,7 +11,7 @@ export function handleError(e: unknown) {
   if (e instanceof Error && e.message === 'Le paiement n’est pas encore configuré.') return fail(503, e.message);
   // Erreur renvoyée par Stripe : message générique (le détail part dans les journaux).
   if (typeof (e as { type?: unknown })?.type === 'string' && String((e as { type: string }).type).startsWith('Stripe')) {
-    console.error('stripe', (e as Error).message);
+    logError('Stripe', e);
     return fail(502, 'Le service de paiement ne répond pas. Réessaie dans un instant.');
   }
   throw e;

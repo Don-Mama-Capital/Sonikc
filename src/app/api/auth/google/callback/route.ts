@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { googleCallback, googleConfig, GoogleError, OAUTH_COOKIE } from '@/lib/server/google';
 import { setSessionCookie } from '@/lib/server/session';
 import { env } from '@/lib/server/env';
+import { logError } from '@/lib/server/log';
 
 export async function GET(req: Request) {
   if (!googleConfig()) return new NextResponse('Introuvable', { status: 404 });
@@ -18,7 +19,7 @@ export async function GET(req: Request) {
     const dest = r.next ?? (r.needsProfile ? '/onboarding' : '/app');
     return NextResponse.redirect(`${base}${dest}`, 302);
   } catch (e) {
-    if (!(e instanceof GoogleError)) console.error('google callback', e);
+    if (!(e instanceof GoogleError)) logError('connexion Google', e);
     const code = e instanceof GoogleError ? e.code : 'token';
     return NextResponse.redirect(`${base}/login?error=google_${code}`, 302);
   }

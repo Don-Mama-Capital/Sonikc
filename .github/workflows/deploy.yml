@@ -1,0 +1,123 @@
+name: Déploiement en production
+# Phase 6, lot 6.1 : déploiement manuel (Actions → Déploiement en production → Run workflow).
+# Ordre : préparation de la base Supabase de production (migrations, accès fermés, compartiment privé), puis worker,
+# puis app, puis contrôle de la page de santé. Tant que les secrets de production manquent, il s'arrête proprement en
+# disant lesquels ajouter (guide : docs/mise-en-ligne.md). Aucune valeur secrète n'est jamais affichée.
+on:
+  workflow_dispatch:
+  # Sur une PR qui modifie ce fichier : seule la vérification des secrets tourne (jamais de déploiement depuis une PR).
+  pull_request:
+    paths: ['.github/workflows/deploy.yml', 'fly.toml', 'fly.worker.toml', 'Dockerfile']
+concurrency:
+  group: deploiement-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  FLY_APP: ${{ vars.FLY_APP || 'sonikc' }}
+  FLY_WORKER: ${{ vars.FLY_WORKER || 'sonikc-worker' }}
+  FLY_ORG: ${{ vars.FLY_ORG || 'personal' }}
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Secrets de production présents ?
+        id: check
+        env:
+          S_FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN != '' }}
+          S_PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL != '' }}
+          S_PROD_APP_SECRET: ${{ secrets.PROD_APP_SECRET != '' }}
+          S_PROD_APP_URL: ${{ secrets.PROD_APP_URL != '' }}
+          S_PROD_SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL != '' }}
+          S_PROD_SUPABASE_SECRET_KEY: ${{ secrets.PROD_SUPABASE_SECRET_KEY != '' }}
+          S_PROD_RESEND_API_KEY: ${{ secrets.PROD_RESEND_API_KEY != '' }}
+          S_PROD_MAIL_FROM: ${{ secrets.PROD_MAIL_FROM != '' }}
+          S_PROD_STRIPE_SECRET_KEY: ${{ secrets.PROD_STRIPE_SECRET_KEY != '' }}
+          S_PROD_STRIPE_WEBHOOK_SECRET: ${{ secrets.PROD_STRIPE_WEBHOOK_SECRET != '' }}
+        run: |
+          missing=""
+          for v in $(env | grep -oE '^S_[A-Z_]+=false' | cut -d= -f1); do missing="$missing ${v#S_}"; done
+          if [ -n "$missing" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Déploiement non lancé::Secrets à ajouter :$missing (voir docs/mise-en-ligne.md). Rien n'a été modifié."
+            { echo "## Déploiement non lancé"; echo; echo "Secrets à ajouter :$missing"; echo; echo "Guide : docs/mise-en-ligne.md. Rien n'a été modifié."; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+      - name: Base de production (migrations, accès publics fermés, compartiment audio privé, test de fichier)
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        run: npm run supabase:setup
+        env:
+          SUPABASE_DB_URL: ${{ secrets.PROD_DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.PROD_SUPABASE_SECRET_KEY }}
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+      - name: Apps Fly.io (créées au premier déploiement)
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          for a in "$FLY_APP" "$FLY_WORKER"; do
+            flyctl status --app "$a" > /dev/null 2>&1 || flyctl apps create "$a" --org "$FLY_ORG"
+          done
+      - name: Secrets envoyés à Fly.io (appliqués au déploiement)
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          APP_SECRET: ${{ secrets.PROD_APP_SECRET }}
+          APP_URL: ${{ secrets.PROD_APP_URL }}
+          SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.PROD_SUPABASE_SECRET_KEY }}
+          RESEND_API_KEY: ${{ secrets.PROD_RESEND_API_KEY }}
+          MAIL_FROM: ${{ secrets.PROD_MAIL_FROM }}
+          STRIPE_SECRET_KEY: ${{ secrets.PROD_STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.PROD_STRIPE_WEBHOOK_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.PROD_GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.PROD_GOOGLE_CLIENT_SECRET }}
+        run: |
+          umask 077
+          f="$RUNNER_TEMP/secrets.env"
+          for k in DATABASE_URL APP_SECRET APP_URL SUPABASE_URL SUPABASE_SECRET_KEY RESEND_API_KEY MAIL_FROM STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET; do
+            printf '%s=%s\n' "$k" "${!k}" >> "$f"
+          done
+          flyctl secrets import --stage --app "$FLY_WORKER" < "$f" > /dev/null
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then
+            printf 'GOOGLE_CLIENT_ID=%s\nGOOGLE_CLIENT_SECRET=%s\n' "$GOOGLE_CLIENT_ID" "$GOOGLE_CLIENT_SECRET" >> "$f"
+          fi
+          flyctl secrets import --stage --app "$FLY_APP" < "$f" > /dev/null
+          rm -f "$f"
+          echo "Secrets envoyés (valeurs jamais affichées)."
+      - name: Worker
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --config fly.worker.toml --app "$FLY_WORKER" --ha=false --local-only --wait-timeout 600
+      - name: App
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --config fly.toml --app "$FLY_APP" --ha=false --local-only --wait-timeout 600
+      - name: Page de santé de la production
+        if: steps.check.outputs.ready == 'true' && github.event_name == 'workflow_dispatch'
+        run: |
+          url="https://$FLY_APP.fly.dev/api/health"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            [ "$code" = 200 ] && break
+            sleep 5
+          done
+          [ "$code" = 200 ] || { echo "::error::La production ne répond pas ($code) : $url"; exit 1; }
+          { echo "## Déploiement réussi"; echo; echo "App : https://$FLY_APP.fly.dev — page de santé : 200"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "Production en ligne : https://$FLY_APP.fly.dev"

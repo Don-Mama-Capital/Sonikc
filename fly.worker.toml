@@ -1,0 +1,18 @@
+# Worker Sonikc (traitement audio, ménage, paiements) sur Fly.io (phase 6, lot 6.1).
+# Le nom de l'app est donné par le workflow de déploiement (--app). Pas de service web : il travaille en tâche de fond.
+primary_region = "cdg" # Paris, près de la base
+
+[build]
+  dockerfile = "worker/Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  STORAGE_DRIVER = "supabase"
+  MAIL_DRIVER = "resend"
+
+[deploy]
+  strategy = "immediate"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

@@ -11,6 +11,7 @@ import { trackOffers } from './storefront';
 import { EU_VAT, OUTSIDE_EU, withVat } from '@/config/vat';
 import { commissionPct } from '@/config/offers';
 import { assertInvoiceReady } from '@/config/company';
+import { logError } from './log';
 
 /**
  * Lot 4.3 — ventes en mode test Stripe.
@@ -168,7 +169,7 @@ async function sendSplitInvites(ownerId: string, trackId: string, title: string,
       to: r.email, tag: 'split_invite',
       subject: oneLine(`Invitation de collaboration sur Sonikc : ${pct} % des ventes de « ${name} »`, 150),
       text: `${owner(r.owner)} (producteur sur Sonikc) te propose ${pct} % de ce qui revient aux ayants droit sur chaque vente du morceau « ${name} ».\n\nRéponds dans ton espace Sonikc, rubrique « Ventes » :\n${env().APP_URL}/app/ventes\n\nTa part ne s’applique qu’aux ventes faites après ton accord. Si tu ne connais pas ce producteur, refuse simplement.\n\n— Sonikc`,
-    }).catch((e) => console.error('invitation collaborateur', (e as Error).message));
+    }).catch((e) => logError('invitation collaborateur', e));
   }
 }
 
@@ -428,7 +429,7 @@ export async function confirmPayment(sessionId: string, now = new Date()) {
   // Remboursement tout de suite ; s'il échoue, la tâche « order_refund » (puis le balayage) le reprend.
   if (!result.duplicate && result.refundNow) {
     await (result.alreadyRefunded ? afterRefund(result.orderId, 'Remboursé depuis Stripe', now) : refundOrder(result.orderId, now)).catch((e) => {
-      console.error('remboursement automatique à reprendre', result.orderId, (e as Error).message);
+      logError('remboursement automatique à reprendre', e, result.orderId);
     });
   }
 }
@@ -615,7 +616,7 @@ async function recoverTransferring(now: Date) {
       await asPayments((tx) => tr
         ? tx`update order_shares set status = 'transferred', transfer_id = ${tr.id}, retry_at = null where order_id = ${r.orderId} and user_id = ${r.userId} and status = 'transferring'`
         : tx`update order_shares set status = 'scheduled', attempts = attempts + 1, retry_at = null where order_id = ${r.orderId} and user_id = ${r.userId} and status = 'transferring'`);
-    } catch (e) { console.error('part en cours', r.orderId, (e as Error).message); }
+    } catch (e) { logError('part en cours', e, r.orderId); }
   }
 }
 
@@ -627,16 +628,16 @@ export async function sweepPayments(now = new Date()) {
   await recoverTransferring(now);
   const refunds = await asPayments((tx) => tx<{ id: string }[]>`select id from orders
     where status = 'paid' and refund_requested_at is not null and refund_requested_at < ${now}::timestamptz - interval '5 minutes' limit 100`);
-  for (const o of refunds) await refundOrder(o.id, now).catch((e) => console.error('remboursement', o.id, (e as Error).message));
+  for (const o of refunds) await refundOrder(o.id, now).catch((e) => logError('remboursement', e, o.id));
   const transfers = await asPayments((tx) => tx<{ id: string }[]>`select distinct o.id from orders o join order_shares s on s.order_id = o.id
     where o.status = 'paid' and o.refund_requested_at is null and o.disputed_at is null and o.transfers_due_at <= ${now}
       and s.status in ('scheduled', 'held') and (s.retry_at is null or s.retry_at <= ${now}) limit 200`);
-  for (const o of transfers) await runTransfers(o.id, now).catch((e) => console.error('virement', o.id, (e as Error).message));
+  for (const o of transfers) await runTransfers(o.id, now).catch((e) => logError('virement', e, o.id));
   const reversals = await asPayments((tx) => tx<{ id: string }[]>`select distinct o.id from orders o join order_shares s on s.order_id = o.id
     where o.status = 'refunded' and (s.status = 'transferred' or (s.status = 'canceled' and s.attempts > 0 and s.transfer_id is null))
       and (s.retry_at is null or s.retry_at <= ${now}) limit 200`);
   // (Une part annulée dont on a vérifié qu'aucun virement n'est parti a retry_at = infinity : elle n'est plus reprise.)
-  for (const o of reversals) await reverseShares(o.id).catch((e) => console.error('reprise', o.id, (e as Error).message));
+  for (const o of reversals) await reverseShares(o.id).catch((e) => logError('reprise', e, o.id));
   const undelivered = await asPayments((tx) => tx<{ id: string }[]>`select id from orders where status = 'paid' and refund_requested_at is null
     and buyer_notified_at is null and paid_at < ${now}::timestamptz - interval '15 minutes'
     and not exists (select 1 from jobs j where j.kind = 'order_deliver' and j.payload->>'orderId' = orders.id::text and j.status in ('queued', 'running'))
