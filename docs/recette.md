@@ -65,3 +65,4 @@ mode test). Lancement : étiquette `achat-test` sur une PR (workflow `.github/wo
 | T5 | La boutique reste ouverte au moins 15 minutes après le premier achat (téléchargement possible), puis ferme ; 40 minutes au plus en tout | journal |
 | T6 | À la fermeture, même en cas d'erreur : comptes de test supprimés, aucun restant (B5) | journal |
 | T7 | Aucun secret dans les journaux ni les commentaires | journal |
+| T8 | Ajout du 02/12 : si le tunnel Cloudflare refuse (limite 429 vue deux fois), 3 essais espacés puis deux services gratuits de secours (localhost.run, Pinggy) | journal |

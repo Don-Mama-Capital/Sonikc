@@ -67,18 +67,12 @@ jobs:
           echo "STRIPE_LISTEN_SECRET=$s" >> "$GITHUB_ENV"
         env:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
-      # Adresse https publique et temporaire vers l'app de la machine de test (disparaît avec elle).
+      # Adresse https publique et temporaire vers l'app de la machine de test (disparaît avec elle) : Cloudflare, sinon
+      # deux services de secours gratuits (scripts/achat-tunnel.sh).
       - name: Adresse publique temporaire
-        run: |
-          nohup "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://localhost:3200 > "$RUNNER_TEMP/tunnel.log" 2>&1 &
-          for i in $(seq 1 60); do
-            url=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/tunnel.log" | head -1)
-            [ -n "$url" ] && break
-            sleep 2
-          done
-          if [ -z "$url" ]; then cat "$RUNNER_TEMP/tunnel.log"; echo "::error::Tunnel non ouvert"; exit 1; fi
-          echo "PUBLIC_URL=$url" >> "$GITHUB_ENV"
-          echo "Adresse : $url"
+        run: scripts/achat-tunnel.sh
+        env:
+          CLOUDFLARED: ${{ runner.temp }}/cloudflared
       - name: Démarrage de l'app et du worker
         run: |
           nohup npx tsx scripts/recette-server.ts > "$RUNNER_TEMP/app.log" 2>&1 &
@@ -119,7 +113,7 @@ jobs:
         run: tail -80 "$RUNNER_TEMP/app.log" || true
       - name: Fermeture de la boutique
         if: always()
-        run: pkill -f cloudflared || true; pkill -f recette-server || true; pkill -f "next start" || true; pkill -f worker/index.ts || true
+        run: pkill -f cloudflared || true; pkill -f 'ssh .*-R' || true; pkill -f recette-server || true; pkill -f "next start" || true; pkill -f worker/index.ts || true
       - name: Nettoyage des comptes de test
         if: always()
         run: npx tsx scripts/recette-cleanup.ts
