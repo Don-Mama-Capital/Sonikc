@@ -7,7 +7,8 @@ on:
   pull_request:
     types: [labeled]
 concurrency:
-  group: achat-test
+  # Un seul usage à la fois de l'environnement réel par le propriétaire (achat de test ou essai libre).
+  group: environnement-reel
   cancel-in-progress: false
 permissions:
   contents: read
