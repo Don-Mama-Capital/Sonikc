@@ -1,0 +1,146 @@
+name: Essai libre
+# Essai libre par le propriétaire (docs/recette.md, E1 à E7) : l'app sur l'environnement réel (Supabase dev + vrai Stripe
+# en mode test), ouverte par une adresse https temporaire et protégée par le mot de passe du secret ESSAI_MOT_DE_PASSE.
+# Lancement : étiquette « essai-libre » sur une PR (3 heures), ou Actions → Essai libre → Run workflow (durée au choix).
+# Fermeture plus tôt : retirer l'étiquette. À la fermeture, tous les comptes en @sonikc.test sont supprimés.
+on:
+  workflow_dispatch:
+    inputs:
+      heures:
+        description: 'Durée en heures (5 au plus)'
+        default: '3'
+  pull_request:
+    types: [labeled]
+concurrency:
+  # Un seul usage à la fois de l'environnement réel par le propriétaire (achat de test ou essai libre).
+  group: environnement-reel
+  cancel-in-progress: false
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+jobs:
+  essai:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'essai-libre'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HAS_SECRETS: ${{ secrets.SUPABASE_DB_URL != '' && secrets.SUPABASE_URL != '' && secrets.SUPABASE_SECRET_KEY != '' && secrets.STRIPE_TEST_SECRET_KEY != '' }}
+      HAS_PASSWORD: ${{ secrets.ESSAI_MOT_DE_PASSE != '' }}
+    steps:
+      - name: Secrets de l'environnement réel
+        run: |
+          if [ "$HAS_SECRETS" != "true" ]; then
+            echo "::error title=Essai impossible::Il manque un des secrets SUPABASE_DB_URL, SUPABASE_URL, SUPABASE_SECRET_KEY, STRIPE_TEST_SECRET_KEY."
+            exit 1
+          fi
+          if [ "$HAS_PASSWORD" != "true" ]; then
+            msg="Essai non ouvert : ajoute d'abord le secret ESSAI_MOT_DE_PASSE (8 caractères au moins) dans Settings → Secrets and variables → Actions, puis repose l'étiquette."
+            echo "::error title=Mot de passe manquant::$msg"
+            [ -n "$PR_NUMBER" ] && gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" -f body="## ⚠️ $msg" > /dev/null || true
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: ffmpeg
+        timeout-minutes: 10
+        run: |
+          if curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ -C "$RUNNER_TEMP"; then
+            echo "$RUNNER_TEMP/ffmpeg-master-latest-linux64-gpl/bin" >> "$GITHUB_PATH"
+          else
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+          fi
+      - name: CLI Stripe et tunnel Cloudflare (gratuit, sans compte)
+        run: |
+          curl -fsSL https://packages.stripe.dev/api/security/keypair/stripe-cli-gpg/public | gpg --dearmor | sudo tee /usr/share/keyrings/stripe.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/stripe.gpg] https://packages.stripe.dev/stripe-cli-debian-local stable main" | sudo tee /etc/apt/sources.list.d/stripe.list
+          sudo apt-get update -q && sudo apt-get install -y -q stripe
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          stripe version && "$RUNNER_TEMP/cloudflared" --version
+      - run: npm ci
+      - name: Build
+        run: npm run build
+        env:
+          APP_SECRET: ci-only-secret-not-used-anywhere-else-000000
+          DATABASE_URL: postgres://unused@127.0.0.1:1/unused
+          ALLOW_LOCAL_DRIVERS: '1'
+      - name: Secret des webhooks Stripe (masqué)
+        run: |
+          s=$(stripe listen --api-key "$STRIPE_SECRET_KEY" --print-secret --events checkout.session.completed)
+          echo "::add-mask::$s"
+          echo "STRIPE_LISTEN_SECRET=$s" >> "$GITHUB_ENV"
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+      # Adresse https publique et temporaire vers l'app de la machine de test (disparaît avec elle) : Cloudflare, sinon
+      # deux services de secours gratuits (scripts/achat-tunnel.sh).
+      - name: Adresse publique temporaire
+        run: scripts/achat-tunnel.sh
+        env:
+          CLOUDFLARED: ${{ runner.temp }}/cloudflared
+          PORT: '3300'
+      - name: Démarrage de l'app et du worker
+        run: |
+          nohup npx tsx scripts/recette-server.ts > "$RUNNER_TEMP/app.log" 2>&1 &
+          for i in $(seq 1 90); do
+            curl -fs -o /dev/null http://localhost:3200/login && break
+            sleep 2
+          done
+          curl -fs -o /dev/null http://localhost:3200/login || { tail -50 "$RUNNER_TEMP/app.log"; exit 1; }
+          nohup npx tsx scripts/essai-proxy.ts > "$RUNNER_TEMP/porte.log" 2>&1 &
+          sleep 3
+          # Critère E2 : sans mot de passe, refus ; avec, l'app répond (le DNS du tunnel peut prendre quelques secondes).
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC_URL/login")
+            [ "$code" = "401" ] && break
+            sleep 3
+          done
+          [ "$code" = "401" ] || { tail -30 "$RUNNER_TEMP/tunnel.log"; cat "$RUNNER_TEMP/porte.log"; echo "::error::L'adresse publique ne répond pas comme prévu ($code)"; exit 1; }
+          curl -fs -o /dev/null -u "essai:$ESSAI_PASSWORD" "$PUBLIC_URL/login" || { echo "::error::L'app ne répond pas derrière le mot de passe"; exit 1; }
+          curl -fs -o /dev/null -u "essai:$ESSAI_PASSWORD" "$PUBLIC_URL/_boite" || { echo "::error::Boîte mail de test indisponible"; exit 1; }
+          echo "Essai joignable : mot de passe exigé, app et boîte mail de test accessibles."
+        env:
+          RECETTE_ENV: reel
+          RECETTE_PUBLIC_URL: ${{ env.PUBLIC_URL }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          ESSAI_PASSWORD: ${{ secrets.ESSAI_MOT_DE_PASSE }}
+      - name: Essai ouvert (adresse en commentaire sur la PR)
+        timeout-minutes: 310
+        run: npx tsx scripts/essai-attente.ts
+        env:
+          HEURES: ${{ inputs.heures || '3' }}
+      - name: Journal de l'app (en cas d'échec)
+        if: failure()
+        run: tail -80 "$RUNNER_TEMP/app.log" || true
+      - name: Fermeture de l'essai
+        if: always()
+        run: pkill -f cloudflared || true; pkill -f essai-proxy || true; pkill -f 'ssh .*-R' || true; pkill -f recette-server || true; pkill -f "next start" || true; pkill -f worker/index.ts || true
+      - name: Nettoyage des comptes de test (tous les @sonikc.test)
+        if: always()
+        run: npx tsx scripts/recette-cleanup.ts
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          APP_SECRET: recette-secret-recette-secret-recette-secret
+          APP_URL: http://localhost:3200
+          STORAGE_DRIVER: supabase
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          MAIL_DIR: .data/recette/mail
+      - name: Nettoyage vérifié
+        if: always()
+        run: npx tsx scripts/recette-leftovers.ts
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      # Étiquette retirée : la reposer rouvre un nouvel essai.
+      - name: Étiquette retirée
+        if: always() && env.PR_NUMBER != ''
+        run: gh api -X DELETE "repos/${{ github.repository }}/issues/$PR_NUMBER/labels/essai-libre" || true

@@ -65,3 +65,21 @@ mode test). Lancement : étiquette `achat-test` sur une PR (workflow `.github/wo
 | T5 | La boutique reste ouverte au moins 15 minutes après le premier achat (téléchargement possible), puis ferme ; 40 minutes au plus en tout | journal |
 | T6 | À la fermeture, même en cas d'erreur : comptes de test supprimés, aucun restant (B5) | journal |
 | T7 | Aucun secret dans les journaux ni les commentaires | journal |
+| T8 | Ajout du 02/12 : si le tunnel Cloudflare refuse (limite 429 vue deux fois), 3 essais espacés puis deux services gratuits de secours (localhost.run, Pinggy) | journal |
+
+## Essai libre par le propriétaire (02/12)
+
+Le propriétaire utilise l'app lui-même, sur son ordinateur et son téléphone, sur l'environnement réel (Supabase dev +
+vrai Stripe en mode test), sans rien installer. Lancement : étiquette `essai-libre` sur une PR (workflow
+`.github/workflows/essai-libre.yml`). Le dépôt étant public, tout lien publié est lisible par tous : l'accès est donc
+protégé par un mot de passe choisi par le propriétaire (secret GitHub `ESSAI_MOT_DE_PASSE`, jamais affiché).
+
+| # | Critère bloquant | Preuve |
+|---|---|---|
+| E1 | Un seul geste pour ouvrir ; adresse https temporaire donnée en commentaire avec l'heure de fermeture (3 h) ; fermeture plus tôt en retirant l'étiquette | commentaire de la PR |
+| E2 | Toute l'app et la boîte mail de test demandent le mot de passe ; sans le secret, l'essai ne démarre pas | test + journal |
+| E3 | Boîte mail de test lisible dans le navigateur (codes de connexion, emails de livraison, campagnes) : aucun email réellement envoyé | test |
+| E4 | Tout fonctionne comme en vrai derrière l'adresse : inscription, envoi de fichiers, écoute, partage, achat et abonnement Stripe en mode test, retour depuis Stripe | journal + le propriétaire |
+| E5 | Utilisable sur téléphone (mot de passe demandé une fois par navigateur) | le propriétaire |
+| E6 | À la fermeture, même en cas d'erreur : tous les comptes en `@sonikc.test` supprimés, aucun restant | journal |
+| E7 | Aucun secret ni mot de passe dans les journaux, les commentaires ou le code | relecture |
