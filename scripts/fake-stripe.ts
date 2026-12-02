@@ -298,7 +298,7 @@ export async function startFakeStripe(opts: { port?: number; webhookSecret: stri
       }
       m = /^\/v1\/customers\/([^/]+)$/.exec(url.pathname);
       if (req.method === 'DELETE' && m) {
-        if (!customers.has(m[1])) return send(404, { error: { message: 'No such customer' } });
+        if (!customers.has(m[1])) return send(404, { error: { message: 'No such customer', code: 'resource_missing', type: 'invalid_request_error' } });
         customers.delete(m[1]);
         for (const sub of subscriptions.values()) if (sub.customer === m[1] && sub.status !== 'canceled') {
           sub.status = 'canceled';

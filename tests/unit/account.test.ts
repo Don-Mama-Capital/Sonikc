@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asAccount, asService } from '@/lib/server/db';
+import { asAccount, asPayments, asService } from '@/lib/server/db';
 import { deleteAccount, exportAccount, removePendingFiles } from '@/lib/server/account';
 import { signInGoogle } from '@/lib/server/google';
 import { createProfile } from '@/lib/server/auth';
@@ -222,6 +222,29 @@ describe('Lot 5.3 — export et suppression du compte', () => {
     // Plus aucun accès complet dans le code des comptes.
     const { readFile } = await import('node:fs/promises');
     expect(await readFile('src/lib/server/account.ts', 'utf8')).not.toMatch(/asService/);
+  });
+
+  it('suppression pendant un webhook d’abonnement (recette du 01/12) : l’abonnement est verrouillé avant le profil', async () => {
+    // Le webhook (synchronisation) verrouille l'abonnement puis le profil. L'effacement doit suivre le même ordre :
+    // tant qu'il attend l'abonnement, il ne doit encore tenir aucun verrou sur le profil (sinon : interblocage).
+    const r = await richUser();
+    await asService((tx) => tx`insert into subscriptions (user_id, customer_id, status) values (${r.u.id}, ${`cus_lock_${r.u.id.slice(0, 8)}`}, 'canceled')`);
+    let locked!: () => void; let release!: () => void;
+    const hasLock = new Promise<void>((res) => { locked = res; });
+    const done = new Promise<void>((res) => { release = res; });
+    const webhook = asPayments(async (tx) => {
+      await tx`select 1 from subscriptions where user_id = ${r.u.id} for update`;
+      locked();
+      await done;
+    });
+    await hasLock;
+    const erase = asAccount(r.u.id, (tx) => tx`select app.erase_account(false, false)`);
+    await new Promise((res) => setTimeout(res, 600)); // l'effacement attend l'abonnement
+    const profileFree = await asService((tx) => tx`select 1 from profiles where user_id = ${r.u.id} for update nowait`).then(() => true, () => false);
+    release();
+    await Promise.all([webhook, erase]);
+    expect(profileFree).toBe(true);
+    expect(await asService((tx) => tx`select 1 from users where id = ${r.u.id}`)).toEqual([]);
   });
 
   it('fichiers : un effacement qui échoue est noté puis repris', async () => {
