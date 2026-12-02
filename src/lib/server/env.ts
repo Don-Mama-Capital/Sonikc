@@ -20,6 +20,10 @@ const schema = z
     STRIPE_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
     STRIPE_API_BASE: z.string().url().optional(), // faux Stripe des tests
     STRIPE_CONNECT_COUNTRY: z.string().regex(/^[A-Z]{2}$/).default('FR'),
+    // Faux Google des tests (adresses de remplacement) : refusé en production.
+    GOOGLE_AUTH_URL: z.string().url().optional(),
+    GOOGLE_TOKEN_URL: z.string().url().optional(),
+    GOOGLE_JWKS_URL: z.string().url().optional(),
     NODE_ENV: z.string().default('development'),
   })
   .superRefine((e, ctx) => {
@@ -34,6 +38,10 @@ const schema = z
     if (e.NODE_ENV === 'production' && !e.ALLOW_LOCAL_DRIVERS && (e.MAIL_DRIVER === 'local' || e.STORAGE_DRIVER === 'local')) {
       ctx.addIssue({ code: 'custom', message: 'En production, configure MAIL_DRIVER=resend et STORAGE_DRIVER=supabase' });
     }
+    // Les faux services des tests (Stripe, Google) ne doivent jamais servir en production.
+    if (e.NODE_ENV === 'production' && !e.ALLOW_LOCAL_DRIVERS && (e.STRIPE_API_BASE || e.GOOGLE_AUTH_URL || e.GOOGLE_TOKEN_URL || e.GOOGLE_JWKS_URL)) {
+      ctx.addIssue({ code: 'custom', message: 'En production, STRIPE_API_BASE et GOOGLE_*_URL (faux services des tests) sont interdits' });
+    }
   });
 
 export type Env = z.infer<typeof schema>;
@@ -46,6 +54,7 @@ export function env(): Env {
     process.env.DATABASE_URL, process.env.STORAGE_DRIVER, process.env.STORAGE_DIR, process.env.MAIL_DRIVER, process.env.MAIL_DIR,
     process.env.SUPABASE_URL, process.env.RESEND_API_KEY, process.env.NODE_ENV, process.env.ALLOW_LOCAL_DRIVERS,
     process.env.STRIPE_SECRET_KEY, process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_API_BASE,
+    process.env.GOOGLE_AUTH_URL, process.env.GOOGLE_TOKEN_URL, process.env.GOOGLE_JWKS_URL,
   ]);
   if (!cached || cached.raw !== raw) cached = { raw, env: schema.parse(process.env) };
   return cached.env;

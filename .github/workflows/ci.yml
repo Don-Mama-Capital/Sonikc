@@ -50,12 +50,67 @@ jobs:
           name: recette
           path: test-results/
           retention-days: 7
-  worker-image:
+  # Phase 6, lot 6.1 : les deux images de production, construites et démarrées contre une base jetable.
+  images:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: sonikc
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DB: postgres://postgres:postgres@127.0.0.1:5432/sonikc
+      SECRET: ci-only-secret-not-used-anywhere-else-000000
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Migrations sur la base jetable
+        run: DATABASE_URL="$DB" npm run db:migrate
+      - name: Image de l'app
+        run: docker build -t sonikc-app:ci .
       - name: Image du worker (ffmpeg compris)
         run: docker build -f worker/Dockerfile -t sonikc-worker:ci .
-      - name: ffmpeg présent dans l'image
-        run: docker run --rm --entrypoint sh sonikc-worker:ci -c "ffmpeg -version | head -1 && ffprobe -version | head -1"
+      - name: Rien de secret ni de développement dans les images
+        run: |
+          for img in sonikc-app:ci sonikc-worker:ci; do
+            docker run --rm --entrypoint sh "$img" -c 'for f in .env .env.local .data tests test-results .git docs; do if [ -e "$f" ]; then echo "présent : $f"; exit 1; fi; done; whoami' | grep -qx node \
+              || { echo "::error::$img : fichier interdit ou utilisateur root"; exit 1; }
+          done
+          docker run --rm --entrypoint sh sonikc-worker:ci -c "ffmpeg -version | head -1 && ffprobe -version | head -1"
+      - name: L'app refuse une configuration de production avec des pilotes de test
+        run: |
+          set +e
+          timeout 60 docker run --rm --network host -e PORT=3101 -e DATABASE_URL="$DB" -e APP_SECRET="$SECRET" sonikc-app:ci > refus.log 2>&1
+          code=$?
+          set -e
+          cat refus.log | tail -5
+          [ "$code" != "0" ] && [ "$code" != "124" ] && grep -q "configuration invalide" refus.log || { echo "::error::l'app aurait dû refuser de démarrer ($code)"; exit 1; }
+      - name: Page de santé (200 avec la base, 503 sans)
+        run: |
+          docker run -d --name app --network host -e PORT=3100 -e DATABASE_URL="$DB" -e APP_SECRET="$SECRET" -e ALLOW_LOCAL_DRIVERS=1 sonikc-app:ci
+          docker run -d --name app-sans-base --network host -e PORT=3102 -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:1/sonikc -e APP_SECRET="$SECRET" -e ALLOW_LOCAL_DRIVERS=1 sonikc-app:ci
+          for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:3100/api/health && break; sleep 2; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/api/health)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/login)" = 200
+          for i in $(seq 1 30); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3102/api/health); [ "$code" = 503 ] && break; sleep 2; done
+          test "$code" = 503
+          echo "santé : 200 avec la base, 503 sans"
+      - name: Le worker démarre contre la base
+        run: |
+          docker run -d --name worker --network host -e DATABASE_URL="$DB" -e APP_SECRET="$SECRET" -e ALLOW_LOCAL_DRIVERS=1 sonikc-worker:ci
+          for i in $(seq 1 30); do docker logs worker 2>&1 | grep -q "worker démarré" && break; sleep 2; done
+          docker logs worker 2>&1 | tail -5
+          docker logs worker 2>&1 | grep -q "worker démarré"
+          test "$(docker inspect -f '{{.State.Running}}' worker)" = true
+      - name: Journaux des conteneurs (en cas d'échec)
+        if: failure()
+        run: for c in app app-sans-base worker; do echo "== $c"; docker logs "$c" 2>&1 | tail -30 || true; done

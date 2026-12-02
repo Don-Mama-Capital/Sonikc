@@ -1,0 +1,40 @@
+# App Sonikc sur Fly.io (phase 6, lot 6.1). Le nom de l'app est donné par le workflow de déploiement (--app).
+# Les secrets (base, clés) ne sont jamais ici : le workflow les envoie à Fly depuis les secrets GitHub.
+primary_region = "cdg" # Paris
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  STORAGE_DRIVER = "supabase"
+  MAIL_DRIVER = "resend"
+  # Adresse IP du visiteur posée par Fly (limites de débit) ; les autres en-têtes ne sont pas fiables.
+  TRUSTED_IP_HEADER = "fly-client-ip"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  # Une nouvelle version ne remplace l'ancienne que si sa page de santé répond (base jointe).
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/health"
+    timeout = "5s"
+
+[deploy]
+  strategy = "rolling"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
